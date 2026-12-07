@@ -80,6 +80,7 @@ private:
     ConsoleLinkAudioProcessor& processor;
     juce::ComboBox mode, channelId, group, quality;
     juce::Slider trim, tolerance, globalTolerance, heatDrive, heatTone, outputTrim;
+    juce::ToggleButton analogButton { "ANALOG" };
     juce::ToggleButton heatBypass { "HEAT BYPASS" }, heatExclude { "HEAT BYPASS" };
     juce::ToggleButton bypassAll { "BYPASS ALL" }, lrLink { "L/R LINK" }, phase { juce::String::charToString(0x00d8) };
     juce::ToggleButton delta { juce::String::charToString(0x0394) };
@@ -95,8 +96,8 @@ private:
     std::unique_ptr<SliderAttachment> trimAttachment, toleranceAttachment, globalToleranceAttachment;
     std::unique_ptr<SliderAttachment> heatDriveAttachment, heatToneAttachment, outputTrimAttachment;
     std::array<std::unique_ptr<ButtonAttachment>, 7> buttonAttachments;
-    static constexpr int designWidth() noexcept { return 360; }
-    static constexpr int designHeight() noexcept { return 714; }
+    static constexpr int designWidth() noexcept { return 420; }
+    static constexpr int designHeight() noexcept { return 744; }
     juce::String lastStatus;
     bool buss = false;
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(ConsoleLinkAudioProcessorEditor)

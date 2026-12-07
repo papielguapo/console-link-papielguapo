@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(ConsoleLink VERSION 1.6.0 LANGUAGES C CXX)
+project(ConsoleLink VERSION 1.7.1 LANGUAGES C CXX)
 
 set(JUCE_PATH "" CACHE PATH "Optional local JUCE 8 checkout")
 if(JUCE_PATH)
@@ -34,7 +34,7 @@ juce_add_plugin(ConsoleLink
     COPY_PLUGIN_AFTER_BUILD FALSE)
 
 target_sources(ConsoleLink PRIVATE
-    Source/PluginProcessor.h Source/PluginProcessor.cpp
+    Source/PluginProcessor.h Source/PluginProcessor.cpp Source/AnalogDrift.h
     Source/PluginEditor.h Source/PluginEditor.cpp
     Source/FLResamplingEngine.h Source/FLResamplingEngine.cpp)
 juce_add_binary_data(ConsoleLinkSkin HEADER_NAME ConsoleLinkSkinData.h
@@ -51,7 +51,7 @@ option(CONSOLE_LINK_BUILD_TESTS "Build DSP regression checks" OFF)
 if(CONSOLE_LINK_BUILD_TESTS)
     enable_testing()
     juce_add_console_app(ConsoleLinkTests PRODUCT_NAME "Console Link DSP Checks")
-    target_sources(ConsoleLinkTests PRIVATE Tests/DspChecks.cpp)
+    target_sources(ConsoleLinkTests PRIVATE Tests/DspChecks.cpp Tests/AnalogChecks.cpp)
     target_include_directories(ConsoleLinkTests PRIVATE Source)
     target_compile_features(ConsoleLinkTests PRIVATE cxx_std_17)
     target_link_libraries(ConsoleLinkTests PRIVATE ConsoleLink juce::juce_audio_utils)

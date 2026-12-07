@@ -21,7 +21,7 @@ GlobalVcaState::GlobalVcaState() noexcept
 {
     for (int i = 0; i < 8; ++i)
     {
-        groupHeatDrive[i].store(0); groupHeatTone[i].store(0); groupHeatBypass[i].store(true);
+        groupHeatDrive[i].store(0); groupHeatTone[i].store(0); groupHeatBypass[i].store(true); groupAnalog[i].store(false);
         groupBypass[i].store(false);
         groupMasterId[i].store(0); activeSlaves[i].store(0);
         groupTolerance[i].store(100); groupToleranceBypass[i].store(false); groupHostBypassed[i].store(false);
@@ -38,15 +38,15 @@ juce::AudioProcessorValueTreeState::ParameterLayout ConsoleLinkAudioProcessor::c
         layout.add(std::make_unique<StableBoolParameter>(id(key), name, initial));
     };
     layout.add(std::make_unique<juce::AudioParameterChoice>(id("mode"), "Mode", juce::StringArray { "Channel", "Buss" }, 0));
-    layout.add(std::make_unique<juce::AudioParameterInt>(id("channelId"), "Channel ID", 1, 32, 1));
+    layout.add(std::make_unique<juce::AudioParameterInt>(id("channelId"), "Channel ID", 1, 64, 1));
     layout.add(std::make_unique<juce::AudioParameterChoice>(id("vcaGroup"), "VCA Group", juce::StringArray { "Off", "1", "2", "3", "4", "5", "6", "7", "8" }, 0));
     const auto db = juce::AudioParameterFloatAttributes().withLabel("dB");
-    layout.add(std::make_unique<juce::AudioParameterFloat>(id("localTrim"), "Preamp", juce::NormalisableRange<float> { -24, 24, 0.1f }, 0.0f, db));
+    layout.add(std::make_unique<juce::AudioParameterFloat>(id("localTrim"), "Preamp", juce::NormalisableRange<float> { -48, 48, 0.1f }, 0.0f, db));
     boolean("bypassAll", "Bypass All", false); boolean("lrLink", "L/R Link", true);
     layout.add(std::make_unique<juce::AudioParameterFloat>(id("tolerance"), "Tolerance", juce::NormalisableRange<float> { 0, 200, 0.1f }, 100.0f,
         juce::AudioParameterFloatAttributes().withLabel("%")));
     boolean("phaseInvert", "Phase Invert", false); boolean("delta", "Delta", false);
-    boolean("hpf22", "HPF 22 Hz", true); boolean("slew", "Slew", false);
+    boolean("hpf22", "HPF 22 Hz (legacy, inactive)", false); boolean("slew", "Slew", false);
     boolean("crosstalk", "Crosstalk", false); boolean("mono", "Mono", false);
     layout.add(std::make_unique<juce::AudioParameterChoice>(id("resamplingQuality"), "FL Resampling Quality",
         juce::StringArray { "Off / Native", "2-point linear", "6-point Hermite", "16-point sinc", "24-point sinc",
@@ -58,7 +58,8 @@ juce::AudioProcessorValueTreeState::ParameterLayout ConsoleLinkAudioProcessor::c
     layout.add(std::make_unique<juce::AudioParameterFloat>(id("heatDrive"), "HEAT Drive", juce::NormalisableRange<float> {-10, 10, 0.1f}, 0.0f));
     layout.add(std::make_unique<juce::AudioParameterFloat>(id("heatTone"), "HEAT Tone", juce::NormalisableRange<float> {-10, 10, 0.1f}, 0.0f));
     boolean("heatBypass", "HEAT Group Bypass", false); boolean("heatExclude", "HEAT Channel Bypass", false);
-    layout.add(std::make_unique<juce::AudioParameterFloat>(id("postTrim"), "Output Trim", juce::NormalisableRange<float> { -12, 12, 0.1f }, 0.0f, db));
+    layout.add(std::make_unique<juce::AudioParameterFloat>(id("postTrim"), "Output Trim", juce::NormalisableRange<float> { -48, 48, 0.1f }, 0.0f, db));
+    boolean("analog", "ANALOG", false); boolean("analogExclude", "ANALOG Channel Exclude", false);
     return layout;
 }
 ConsoleLinkAudioProcessor::ConsoleLinkAudioProcessor()
@@ -67,7 +68,7 @@ ConsoleLinkAudioProcessor::ConsoleLinkAudioProcessor()
       apvts(*this, nullptr, "ConsoleLinkState", createLayout())
 {
     int previous = nextChannel.load(std::memory_order_relaxed);
-    while (!nextChannel.compare_exchange_weak(previous, (previous + 1) % 32, std::memory_order_relaxed)) {}
+    while (!nextChannel.compare_exchange_weak(previous, (previous + 1) % 64, std::memory_order_relaxed)) {}
     auto* channel = apvts.getParameter("channelId");
     channel->setValueNotifyingHost(channel->convertTo0to1(static_cast<float>(previous + 1)));
     for (size_t i = 0; i < ids.size(); ++i)
@@ -153,7 +154,7 @@ void ConsoleLinkAudioProcessor::releaseMaster() noexcept
     if (globalVca->groupMasterId[index].load(std::memory_order_acquire) == masterId())
     {
         // Clear while still owning the slot: a new owner cannot be overwritten by cleanup.
-        globalVca->groupHeatDrive[index].store(0); globalVca->groupHeatTone[index].store(0); globalVca->groupHeatBypass[index].store(true);
+        globalVca->groupHeatDrive[index].store(0); globalVca->groupHeatTone[index].store(0); globalVca->groupHeatBypass[index].store(true); globalVca->groupAnalog[index].store(false);
         globalVca->groupBypass[index].store(false, std::memory_order_release);
         globalVca->groupTolerance[index].store(100); globalVca->groupToleranceBypass[index].store(false); globalVca->groupHostBypassed[index].store(false);
         globalVca->undoOwner[static_cast<size_t>(index)].store(0);
@@ -188,7 +189,7 @@ void ConsoleLinkAudioProcessor::syncVca() noexcept
         if (slaveGroup >= 0) globalVca->activeSlaves[slaveGroup].fetch_add(1, std::memory_order_relaxed);
     }
     const int wantedIdGroup = !isBuss ? group : -1;
-    const int wantedId = juce::jlimit(1, 32, static_cast<int>(value(channelId))) - 1;
+    const int wantedId = juce::jlimit(1, 64, static_cast<int>(value(channelId))) - 1;
     if (idGroup != wantedIdGroup || registeredId != wantedId)
     {
         if (idGroup >= 0) globalVca->idUsers[static_cast<size_t>(idGroup)][static_cast<size_t>(registeredId)].fetch_sub(1);
@@ -197,9 +198,9 @@ void ConsoleLinkAudioProcessor::syncVca() noexcept
         {
             // Bounded, lock-free reservation: concurrent duplications cannot
             // acquire the same signature. Prefer the saved/requested ID.
-            for (int offset = 0; offset < 32; ++offset)
+            for (int offset = 0; offset < 64; ++offset)
             {
-                const int candidate = (wantedId + offset) % 32;
+                const int candidate = (wantedId + offset) % 64;
                 int empty = 0;
                 if (globalVca->idUsers[static_cast<size_t>(wantedIdGroup)][static_cast<size_t>(candidate)]
                         .compare_exchange_strong(empty, 1))
@@ -212,7 +213,7 @@ void ConsoleLinkAudioProcessor::syncVca() noexcept
             }
             if (idGroup < 0)
             {
-                // There are only 32 signatures. Keep an overflow instance local
+                // There are only 64 signatures. Keep an overflow instance local
                 // rather than silently reuse a signature inside the VCA group.
                 values[vcaGroup].store(0); idsFull.store(true);
                 if (slaveGroup >= 0) globalVca->activeSlaves[slaveGroup].fetch_sub(1);
@@ -232,6 +233,7 @@ void ConsoleLinkAudioProcessor::syncVca() noexcept
             {
                 globalVca->groupHeatDrive[wantedMaster].store(value(heatDrive)); globalVca->groupHeatTone[wantedMaster].store(value(heatTone));
                 globalVca->groupHeatBypass[wantedMaster].store(bypassed || enabled(heatBypass) || enabled(bypassAll));
+                globalVca->groupAnalog[wantedMaster].store(!bypassed && !enabled(bypassAll) && enabled(analog));
                 globalVca->groupBypass[wantedMaster].store(!bypassed && enabled(bypassAll), std::memory_order_release);
                 globalVca->groupTolerance[wantedMaster].store(value(globalTolerance));
                 globalVca->groupToleranceBypass[wantedMaster].store(!bypassed && enabled(toleranceBypass));
@@ -246,6 +248,7 @@ void ConsoleLinkAudioProcessor::syncVca() noexcept
         {
             globalVca->groupHeatDrive[masterGroup].store(value(heatDrive)); globalVca->groupHeatTone[masterGroup].store(value(heatTone));
             globalVca->groupHeatBypass[masterGroup].store(bypassed || enabled(heatBypass) || enabled(bypassAll));
+                globalVca->groupAnalog[masterGroup].store(!bypassed && !enabled(bypassAll) && enabled(analog));
             globalVca->groupBypass[masterGroup].store(!bypassed && enabled(bypassAll), std::memory_order_release);
             globalVca->groupTolerance[masterGroup].store(value(globalTolerance));
             globalVca->groupToleranceBypass[masterGroup].store(!bypassed && enabled(toleranceBypass));
@@ -268,18 +271,18 @@ void ConsoleLinkAudioProcessor::randomiseChannelId()
 {
     if (enabled(channelLock)) return;
     const juce::ScopedLock lock(globalVca->registryMutex);
-    std::array<bool, 32> occupied {};
+    std::array<bool, 64> occupied {};
     const int group = static_cast<int>(value(vcaGroup));
-    const int current = juce::jlimit(1, 32, static_cast<int>(value(channelId))) - 1;
+    const int current = juce::jlimit(1, 64, static_cast<int>(value(channelId))) - 1;
     occupied[static_cast<size_t>(current)] = true;
     if (group > 0)
         for (auto* p : globalVca->instances)
             if (p != this && !p->effectiveBuss() && static_cast<int>(p->value(vcaGroup)) == group)
-                occupied[static_cast<size_t>(juce::jlimit(1, 32, static_cast<int>(p->value(channelId))) - 1)] = true;
-    const int first = juce::Random::getSystemRandom().nextInt(32);
-    for (int i = 0; i < 32; ++i)
+                occupied[static_cast<size_t>(juce::jlimit(1, 64, static_cast<int>(p->value(channelId))) - 1)] = true;
+    const int first = juce::Random::getSystemRandom().nextInt(64);
+    for (int i = 0; i < 64; ++i)
     {
-        const int chosen = (first + i) % 32;
+        const int chosen = (first + i) % 64;
         if (!occupied[static_cast<size_t>(chosen)]) { idsFull.store(false); setParameterFromUi("channelId", static_cast<float>(chosen + 1)); return; }
     }
     idsFull.store(true);
@@ -292,31 +295,31 @@ bool ConsoleLinkAudioProcessor::applyIdentityBatch(const std::vector<std::pair<C
     std::vector<ConsoleLinkAudioProcessor*> held;
     held.reserve(plan.size());
     const auto release = [&]() { for (auto* p : held) p->registrationGuard.clear(std::memory_order_release); };
-    std::array<bool, 32> oldIds {}, newIds {}, reserved {};
+    std::array<bool, 64> oldIds {}, newIds {}, reserved {};
     for (const auto& entry : plan)
     {
         auto* p = entry.first;
         if (p->registrationGuard.test_and_set(std::memory_order_acquire)) { release(); return false; }
         held.push_back(p);
         if (p->idGroup != group || p->registeredId < 0 || p->effectiveBuss() || p->enabled(channelLock)
-            || static_cast<int>(p->value(vcaGroup)) != group + 1 || entry.second < 1 || entry.second > 32
+            || static_cast<int>(p->value(vcaGroup)) != group + 1 || entry.second < 1 || entry.second > 64
             || newIds[static_cast<size_t>(entry.second - 1)]) { release(); return false; }
         oldIds[static_cast<size_t>(p->registeredId)] = true;
         newIds[static_cast<size_t>(entry.second - 1)] = true;
     }
-    for (size_t id = 0; id < 32; ++id)
+    for (size_t id = 0; id < 64; ++id)
         if (newIds[id] && !oldIds[id])
         {
             int empty = 0;
             if (!globalVca->idUsers[static_cast<size_t>(group)][id].compare_exchange_strong(empty, 1))
             {
-                for (size_t undo = 0; undo < 32; ++undo)
+                for (size_t undo = 0; undo < 64; ++undo)
                     if (reserved[undo]) globalVca->idUsers[static_cast<size_t>(group)][undo].fetch_sub(1);
                 release(); return false;
             }
             reserved[id] = true;
         }
-    for (size_t id = 0; id < 32; ++id)
+    for (size_t id = 0; id < 64; ++id)
         if (oldIds[id] && !newIds[id]) globalVca->idUsers[static_cast<size_t>(group)][id].fetch_sub(1);
     for (const auto& entry : plan)
     {
@@ -334,13 +337,13 @@ bool ConsoleLinkAudioProcessor::prepareGroup(bool enableFollow)
     const juce::ScopedLock lock(globalVca->registryMutex);
     std::vector<ChannelGroupSnapshot> history;
     std::vector<std::pair<ConsoleLinkAudioProcessor*, int>> plan;
-    std::array<bool, 32> occupied {};
+    std::array<bool, 64> occupied {};
     for (auto* p : globalVca->instances)
         if (!p->effectiveBuss() && static_cast<int>(p->value(vcaGroup)) == group + 1 && p->enabled(channelLock))
-            occupied[static_cast<size_t>(juce::jlimit(1, 32, static_cast<int>(p->value(channelId))) - 1)] = true;
-    std::array<int, 32> freeIds {};
+            occupied[static_cast<size_t>(juce::jlimit(1, 64, static_cast<int>(p->value(channelId))) - 1)] = true;
+    std::array<int, 64> freeIds {};
     int available = 0;
-    for (int id = 0; id < 32; ++id) if (!occupied[static_cast<size_t>(id)]) freeIds[static_cast<size_t>(available++)] = id;
+    for (int id = 0; id < 64; ++id) if (!occupied[static_cast<size_t>(id)]) freeIds[static_cast<size_t>(available++)] = id;
     for (auto* p : globalVca->instances)
     {
         if (p->effectiveBuss() || static_cast<int>(p->value(vcaGroup)) != group + 1 || p->enabled(channelLock)) continue;
@@ -402,9 +405,37 @@ bool ConsoleLinkAudioProcessor::toleranceIsBypassed() const noexcept
     const int g = static_cast<int>(value(vcaGroup)) - 1;
     return isFollowingTolerance() && g >= 0 && globalVca->groupToleranceBypass[g].load();
 }
+bool ConsoleLinkAudioProcessor::getAnalogActive() const noexcept
+{
+    if (effectiveBuss()) return enabled(analog);
+    const int group = juce::jlimit(0,8,static_cast<int>(value(vcaGroup))) - 1;
+    if (group >= 0 && globalVca->groupMasterId[group].load(std::memory_order_acquire) > 1)
+        return globalVca->groupAnalog[group].load() && !enabled(analogExclude);
+    return enabled(analog);
+}
+void ConsoleLinkAudioProcessor::toggleAnalogFromUi()
+{
+    const int group = juce::jlimit(0,8,static_cast<int>(value(vcaGroup))) - 1;
+    if (!effectiveBuss() && group >= 0 && globalVca->groupMasterId[group].load() > 1)
+        setParameterFromUi("analogExclude",enabled(analogExclude) ? 0.0f : 1.0f);
+    else setParameterFromUi("analog",enabled(analog) ? 0.0f : 1.0f);
+}
+void ConsoleLinkAudioProcessor::advanceAnalog() noexcept
+{
+    const auto& frame = analogDrift.advance();
+    const float mix = analogMix.getNextValue();
+    const float width = analogWidth.getNextValue();
+    for (size_t i=0;i<3;++i)
+    {
+        const float common = 0.5f * (frame[0][i] + frame[1][i]);
+        const float difference = 0.5f * width * (frame[0][i] - frame[1][i]);
+        analogFrame[0][i] = mix * (common + difference);
+        analogFrame[1][i] = mix * (common - difference);
+    }
+}
 bool ConsoleLinkAudioProcessor::hasDuplicateChannelId() const noexcept
 {
-    const int g = static_cast<int>(value(vcaGroup)) - 1, id = juce::jlimit(1, 32, static_cast<int>(value(channelId))) - 1;
+    const int g = static_cast<int>(value(vcaGroup)) - 1, id = juce::jlimit(1, 64, static_cast<int>(value(channelId))) - 1;
     return !effectiveBuss() && g >= 0 && globalVca->idUsers[static_cast<size_t>(g)][static_cast<size_t>(id)].load() > 1;
 }
 juce::String ConsoleLinkAudioProcessor::getLinkStatus() const
@@ -446,12 +477,22 @@ float ConsoleLinkAudioProcessor::Voice::tick(float x) noexcept
     x += highDelta * (x - high.lowpass(x));
     return x * gain;
 }
+float ConsoleLinkAudioProcessor::Voice::tickAnalog(float x,float tolerance,const std::array<float,3>& drift) noexcept
+{
+    const float lowBand = low.lowpass(x);
+    const float lowStage = x + lowDelta * lowBand;
+    const float highBand = lowStage - high.lowpass(lowStage);
+    const float base = (lowStage + highDelta * highBand) * gain;
+    return x + tolerance * (base - x) + drift[0] * x + drift[1] * lowBand + drift[2] * highBand;
+}
 void ConsoleLinkAudioProcessor::makeSignatures(double sr) noexcept
 {
     juce::ignoreUnused(sr);
     for (size_t i = 0; i < signatures.size(); ++i)
     {
-        uint32_t seed = 0xC01E1234u ^ (static_cast<uint32_t>(i + 1) * 0x9E3779B9u);
+        // Preserve both L/R banks for legacy IDs 1..32 exactly.
+        const size_t legacySeed = i >= 32 && i < 64 ? i + 32 : (i >= 64 && i < 96 ? i - 32 : i);
+        uint32_t seed = 0xC01E1234u ^ (static_cast<uint32_t>(legacySeed + 1) * 0x9E3779B9u);
         const auto bipolar = [&seed]() noexcept {
             seed ^= seed << 13; seed ^= seed >> 17; seed ^= seed << 5;
             return 2.0 * static_cast<double>(seed >> 8) / 16777215.0 - 1.0;
@@ -472,7 +513,7 @@ void ConsoleLinkAudioProcessor::selectVoices(int id, bool link, float amount, bo
     for (size_t c = 0; c < voices.size(); ++c)
     {
         const auto& base = signatures[static_cast<size_t>(id - 1)];
-        const auto& variation = signatures[static_cast<size_t>(id - 1 + 32)];
+        const auto& variation = signatures[static_cast<size_t>(id - 1 + 64)];
         // Stereo sides share a nominal circuit; limit mismatch to 25% of the
         // independent signature range. LINK uses exactly the same circuit.
         const double width = c == 1 && !link ? 0.25 * value(stereoDifference) / 100.0 : 0;
@@ -518,11 +559,13 @@ void ConsoleLinkAudioProcessor::updateTargets(bool initialise) noexcept
     target(polarity, !isBuss && enabled(phaseInvert) ? -1.0f : 1.0f);
     target(monoMix, isBuss && enabled(mono) ? 1.0f : 0.0f);
     target(deltaMix, enabled(delta) ? 1.0f : 0.0f);
-    target(hpfMix, enabled(hpf22) ? 1.0f : 0.0f);
+    target(hpfMix, 0.0f); // Legacy parameter retained only for session compatibility.
     target(slewMix, enabled(slew) ? 1.0f : 0.0f);
     target(crossMix, enabled(crosstalk) ? 1.0f : 0.0f);
     target(toleranceMix, toleranceIsBypassed() ? 0.0f : 1.0f);
     target(matchMix, enabled(autoLevel) ? 1.0f : 0.0f);
+    target(analogMix, !isBuss && getAnalogActive() ? 1.0f : 0.0f);
+    target(analogWidth, value(stereoDifference) * 0.01f);
 }
 void ConsoleLinkAudioProcessor::prepareToPlay(double sampleRate, int nominalBlockSize)
 {
@@ -530,11 +573,14 @@ void ConsoleLinkAudioProcessor::prepareToPlay(double sampleRate, int nominalBloc
     scopeBaseStride = juce::jmax(1, static_cast<int>(sr / 6000.0)); scopeCountdown = 0;
     dspSleeping = bypassMetersDormant = false; warmupSamples = 0;
     heat.prepare(sr); heatActivity.store(0);
+    analogDrift.reset(sr,static_cast<int>(value(channelId)),static_cast<int>(value(vcaGroup)));
+    analogIdentity = static_cast<int>(value(channelId)) + 64 * static_cast<int>(value(vcaGroup));
+    analogFrame = {}; analogMix.reset(sr,0.01); analogWidth.reset(sr,0.01);
     transportRunning.store(false); updateLatency(); maximumBlockMs.store(static_cast<float>(1000.0 * nominalBlockSize / sr));
     if (sr != preparedSampleRate) { preparedSampleRate = sr; makeSignatures(sr); }
     for (auto& lane : lanes)
     {
-        lane.dc.configure(10, sr); lane.sub.configure(22, sr); lane.cross.configure(1800, sr);
+        lane.dc.configure(10, sr); lane.cross.configure(1800, sr);
         lane.low = lane.high = 0;
     }
     hfPole = static_cast<float>(std::exp(-2 * juce::MathConstants<double>::pi * 14000 / sr));
@@ -546,7 +592,7 @@ void ConsoleLinkAudioProcessor::prepareToPlay(double sampleRate, int nominalBloc
     matchGain.reset(sr, 0.1); matchGain.setCurrentAndTargetValue(1); matchReference = matchProcessed = 0;
     activeMode = effectiveBuss() ? 1 : 0;
     firstBlock = true;
-    selectVoices(juce::jlimit(1, 32, static_cast<int>(value(channelId))), enabled(lrLink), getEffectiveTolerance(), true);
+    selectVoices(juce::jlimit(1, 64, static_cast<int>(value(channelId))), enabled(lrLink), getEffectiveTolerance(), true);
     hostBypassed.store(false, std::memory_order_release); syncVca(); updateTargets(true);
     correlationL = correlationR = correlationCross = 0; meterCorrelation.store(1);
     meterEnergy.fill(0); meterPole = std::exp(-1.0 / (0.300 * sr));
@@ -577,7 +623,7 @@ void ConsoleLinkAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, j
     const int quality = getEffectiveQuality();
     const bool resampling = isBuss && quality > 0;
     configureResampling(resampling);
-    const int id = juce::jlimit(1, 32, static_cast<int>(value(channelId)));
+    const int id = juce::jlimit(1, 64, static_cast<int>(value(channelId)));
     const float amount = getEffectiveTolerance();
     const bool link = enabled(lrLink);
     if (!signatureMix.isSmoothing() && (activeId != id || activeLink != link || std::abs(activeTolerance - amount) >= 0.05f || activeSpread != value(stereoDifference)))
@@ -593,7 +639,7 @@ void ConsoleLinkAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, j
     {
         dspSleeping = true; warmupSamples = 0; heatActivity.store(0);
         const int count = buffer.getNumSamples();
-        for (auto* smooth : { &trimGain, &outputGain, &polarity, &monoMix, &deltaMix, &hpfMix, &slewMix, &crossMix, &signatureMix, &toleranceMix, &matchMix, &matchGain }) smooth->skip(count);
+        for (auto* smooth : { &trimGain, &outputGain, &polarity, &monoMix, &deltaMix, &hpfMix, &slewMix, &crossMix, &signatureMix, &toleranceMix, &matchMix, &matchGain, &analogMix, &analogWidth }) smooth->skip(count);
         // Optional resampling must retain the host's PDC even while bypassed.
         if (resampling)
             for (int n = 0; n < count; ++n)
@@ -613,6 +659,13 @@ void ConsoleLinkAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, j
     const float hTone = heatLinked ? globalVca->groupHeatTone[heatGroup].load() : 0;
     const bool hBypass = !heatLinked || enabled(heatExclude) || enabled(bypassAll) || globalVca->groupHeatBypass[heatGroup].load();
     heat.beginBlock(hDrive, hTone, hBypass);
+    const bool analogRunning = !isBuss && (analogMix.isSmoothing() || analogMix.getCurrentValue() != 0);
+    const int driftIdentity = id + 64 * static_cast<int>(value(vcaGroup));
+    if (driftIdentity != analogIdentity)
+    {
+        analogDrift.setIdentity(id,static_cast<int>(value(vcaGroup)));
+        analogIdentity = driftIdentity;
+    }
     auto* left = buffer.getWritePointer(0);
     auto* right = channels > 1 ? buffer.getWritePointer(1) : nullptr;
     const bool steadyChannel = !isBuss && !wetMix.isSmoothing() && wetMix.getCurrentValue() == 1
@@ -626,14 +679,16 @@ void ConsoleLinkAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, j
         const float tol = toleranceMix.getCurrentValue(), difference = deltaMix.getCurrentValue();
         const auto channelSample = [&](int c, float input) noexcept {
             const float dc = lanes[static_cast<size_t>(c)].dc.tick(input);
-            const float wet = voices[static_cast<size_t>(c)].tick(dc);
-            const float coloured = dc + tol * (wet - dc);
+            auto& voice = voices[static_cast<size_t>(c)];
+            const float coloured = analogRunning ? voice.tickAnalog(dc,tol,analogFrame[static_cast<size_t>(c)])
+                                                : dc + tol * (voice.tick(dc) - dc);
             const float processed = heat.tick(c, coloured * gain) * sign * post - difference * input;
             return input + (processed - input);
         };
         for (int n = 0; n < buffer.getNumSamples(); ++n)
         {
             heat.beginSample();
+            if (analogRunning) advanceAnalog();
             left[n] = channelSample(0, left[n]);
             if (right != nullptr) right[n] = channelSample(1, right[n]);
         }
@@ -650,6 +705,7 @@ void ConsoleLinkAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, j
         const float input[2] { left[n], right != nullptr ? right[n] : left[n] };
         float wet[2] {};
         if (!isBuss) heat.beginSample();
+        if (analogRunning) advanceAnalog();
         const float gain = trimGain.getNextValue(), post = outputGain.getNextValue();
         const float mix = warmupSamples > 0 ? (--warmupSamples, 0.0f) : wetMix.getNextValue();
         const float sign = polarity.getNextValue(), mon = monoMix.getNextValue();
@@ -663,16 +719,25 @@ void ConsoleLinkAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, j
             if (!isBuss)
             {
                 const float dc = lane.dc.tick(input[c]);
-                float processed = voices[static_cast<size_t>(c)].tick(dc);
-                if (sig < 1) processed = previousVoices[static_cast<size_t>(c)].tick(dc) * (1 - sig) + processed * sig;
-                processed = dc + tol * (processed - dc);
+                float processed;
+                if (analogRunning)
+                {
+                    processed = voices[static_cast<size_t>(c)].tickAnalog(dc,tol,analogFrame[static_cast<size_t>(c)]);
+                    if (sig < 1) processed = previousVoices[static_cast<size_t>(c)].tickAnalog(dc,tol,analogFrame[static_cast<size_t>(c)]) * (1-sig) + processed * sig;
+                }
+                else
+                {
+                    processed = voices[static_cast<size_t>(c)].tick(dc);
+                    if (sig < 1) processed = previousVoices[static_cast<size_t>(c)].tick(dc) * (1-sig) + processed * sig;
+                    processed = dc + tol * (processed - dc);
+                }
                 referenceEnergy += dc * dc; processedEnergy += processed * processed;
                 wet[c] = heat.tick(c, processed * (1 + matching * (correction - 1)) * gain) * sign;
             }
             else
             {
                 float x = input[c] * gain;
-                const float filtered = lane.sub.tick(x); x += hp * (filtered - x);
+                juce::ignoreUnused(hp); // Buss HPF removed, including legacy enabled states.
                 lane.low = (1 - hfPole) * x + hfPole * lane.low;
                 const float high = x - lane.low;
                 lane.high += juce::jlimit(-maxHighStep, maxHighStep, high - lane.high);
@@ -889,7 +954,7 @@ void ConsoleLinkAudioProcessor::getStateInformation(juce::MemoryBlock& destinati
     state.getChildWithProperty("id", "vcaGroup").setProperty("value", value(vcaGroup), nullptr);
     if (auto xml = state.createXml())
     {
-        xml->setAttribute("version", 1); xml->setAttribute("soundRevision", 5); xml->setAttribute("editorWidth", getEditorWidth()); xml->setAttribute("editorDesignWidth", 360); xml->setAttribute("lockedTolerance", static_cast<double>(lockedTolerance.load())); copyXmlToBinary(*xml, destination);
+        xml->setAttribute("version", 1); xml->setAttribute("soundRevision", 7); xml->setAttribute("editorWidth", getEditorWidth()); xml->setAttribute("editorDesignWidth", 420); xml->setAttribute("editorDefaultWidth", 300); xml->setAttribute("lockedTolerance", static_cast<double>(lockedTolerance.load())); copyXmlToBinary(*xml, destination);
     }
 }
 void ConsoleLinkAudioProcessor::setStateInformation(const void* data, int bytes)
@@ -899,7 +964,9 @@ void ConsoleLinkAudioProcessor::setStateInformation(const void* data, int bytes)
         {
             restoring.store(true, std::memory_order_release);
             const int oldDesign = juce::jmax(1, xml->getIntAttribute("editorDesignWidth", 260));
-            setEditorWidth(juce::roundToInt(xml->getIntAttribute("editorWidth", 130) * 360.0 / oldDesign));
+            const int storedWidth = xml->hasAttribute("editorWidth") ? juce::roundToInt(xml->getIntAttribute("editorWidth") * 420.0 / oldDesign) : 300;
+            const bool previousFactorySize = !xml->hasAttribute("editorDefaultWidth") && storedWidth == 480;
+            setEditorWidth(previousFactorySize ? 300 : storedWidth);
             auto tree = juce::ValueTree::fromXml(*xml);
             for (const char* removed : { "globalDrive", "autoComp", "vcaScale", "heatAutoGain" })
             {

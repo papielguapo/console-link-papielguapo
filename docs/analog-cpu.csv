@@ -1,0 +1,4 @@
+instances,analog_off_ms,analog_on_ms,extra_percent,single_core_off_percent,single_core_on_percent
+1,2.03205,3.0095,48.1017,0.148832,0.220422
+32,75.0829,111.347,48.2995,5.49923,8.15533
+64,161.22,237.51,47.3204,11.8081,17.3958

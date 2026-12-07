@@ -1,0 +1,2 @@
+PASS ANALOG: bounded subtle drift/independent component timing; 64 unique signatures; zero noise; independent IDs/LR; block partition; 4 rates; controller/local exclude/host bypass; old/new state; smooth toggles
+PASS: registration/conflicts/cleanup/DAW bypass; restored sample zero; group ownership; 5 ms ramps; deterministic signatures/LR; Delta/Mono; HPF/crosstalk; RMS/CLIP; mono; 4 rates/64 IDs/3 tolerances/variable blocks; concurrent automation; RC shelves without all-pass; scope post-fader/closed capture/concurrent FIFO; sleeping bypass/wake/PDC; removed gain migration

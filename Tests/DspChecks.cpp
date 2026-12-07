@@ -1,4 +1,7 @@
 #include "PluginProcessor.h"
+void runAnalogChecks();
+void analogBenchmark();
+void writeAnalogOffReference(const juce::String&);
 #include <cmath>
 #include <iostream>
 #include <stdexcept>
@@ -58,7 +61,7 @@ void stateAndFirstSample()
     set(master, "globalTolerance", 41); set(master, "heatDrive", 4);
     juce::MemoryBlock state; master.getStateInformation(state);
     auto xml = juce::AudioProcessor::getXmlFromBinary(state.getData(), static_cast<int>(state.getSize()));
-    check(xml != nullptr && xml->getStringAttribute("version") == "1" && xml->getIntAttribute("soundRevision") == 5, "versioned sound state");
+    check(xml != nullptr && xml->getStringAttribute("version") == "1" && xml->getIntAttribute("soundRevision") == 7, "versioned sound state");
     set(master, "vcaGroup", 0); master.setStateInformation(state.getData(), static_cast<int>(state.getSize()));
     check(channel.getEffectiveTolerance() == 41, "restored master publishes before processing");
     set(master, "bypassAll", 1); channel.prepareToPlay(48000, 512);
@@ -232,7 +235,7 @@ void outputTrimPlacementAndMetering()
     juce::MemoryBlock state; juce::AudioProcessor::copyXmlToBinary(*xml, state);
     set(buss, "postTrim", 7); buss.setStateInformation(state.getData(), static_cast<int>(state.getSize()));
     check(buss.apvts.getRawParameterValue("postTrim")->load() == 0, "legacy states load output Trim at unity");
-    check(buss.getEditorWidth() == 180, "legacy zoom preserves original panel scale with new strip");
+    check(buss.getEditorWidth() == 210, "legacy zoom preserves original panel scale at design width 420");
 }
 void sleepingBypassAndWake()
 {
@@ -253,7 +256,7 @@ void sleepingBypassAndWake()
     for (int block = 0; block < 4; ++block)
     {
         audio.clear(); run(p, audio);
-        check(audio.getMagnitude(0, 512) < 1e-6f && audio.getMagnitude(1, 512) < 1e-6f, "wake clears stale filter/HEAT history");
+        check(audio.getMagnitude(0, 0, 512) < 1e-6f && audio.getMagnitude(1, 0, 512) < 1e-6f, "wake clears stale filter/HEAT history");
     }
     set(p, "bypassAll", 1); p.addScopeViewer();
     for (int block = 0; block < 2; ++block)
@@ -378,7 +381,19 @@ void scopeAudioBenchmark()
     }
     check(std::isfinite(sink), "benchmark finite");
 }
-void scopeUiBenchmark()
+void removedBussHpf()
+{
+    ConsoleLinkAudioProcessor a, b; cleanBuss(a); cleanBuss(b);
+    set(a, "hpf22", 1); a.prepareToPlay(48000, 256); b.prepareToPlay(48000, 256);
+    juce::AudioBuffer<float> x(2, 256), y(2, 256);
+    for (int block = 0; block < 20; ++block)
+    {
+        for (int c = 0; c < 2; ++c) for (int n = 0; n < 256; ++n) x.setSample(c, n, 0.1f);
+        y.makeCopyOf(x); run(a, x); run(b, y);
+        for (int c = 0; c < 2; ++c) for (int n = 0; n < 256; ++n)
+            check(x.getSample(c, n) == y.getSample(c, n) && std::abs(x.getSample(c, n) - 0.1f) < 1e-6f, "Buss legacy HPF does not attenuate DC");
+    }
+}void scopeUiBenchmark()
 {
     std::cout << "pass,scope_active,scale,frames,paint_seconds,ms_per_frame,one_core_budget_percent_at_30fps,trace_pixels\n";
     for (int pass = 0; pass < 3; ++pass) for (double scale : {1.0, 2.0}) for (bool active : {false, true})
@@ -567,7 +582,7 @@ void ratesAndThreads()
         for (int mode : { 0, 1 }) for (int amount : { 0, 100, 200 })
         {
             set(p, "mode", static_cast<float>(mode)); set(p, "tolerance", static_cast<float>(amount));
-            for (int id = 1; id <= 32; ++id)
+            for (int id = 1; id <= 64; ++id)
             {
                 set(p, "channelId", static_cast<float>(id)); p.prepareToPlay(sr, 512);
                 for (int size : { 0, 1, 64, 511 })
@@ -582,7 +597,7 @@ void ratesAndThreads()
                 for (int c = 0; c < 2; ++c) for (int n = 0; n < 512; ++n) dc.setSample(c, n, 0.01f);
                 run(p, dc);
             }
-            check(std::abs(dc.getSample(0, 511)) < 1e-6f, "DC rejection Channel and Buss");
+            check(mode == 0 ? std::abs(dc.getSample(0, 511)) < 1e-6f : std::abs(dc.getSample(0, 511) - 0.01f) < 1e-6f, "Channel blocks DC; Buss preserves DC without HPF");
         }
     auto layout = p.getBusesLayout(); layout.inputBuses.set(0, juce::AudioChannelSet::mono()); layout.outputBuses.set(0, juce::AudioChannelSet::mono());
     check(p.setBusesLayout(layout), "mono supported"); p.prepareToPlay(48000, 64);
@@ -604,7 +619,7 @@ void automaticUniqueIds()
     set(source, "channelId", 1); set(source, "vcaGroup", 7);
     juce::MemoryBlock state; source.getStateInformation(state);
     std::vector<std::unique_ptr<ConsoleLinkAudioProcessor>> copies;
-    for (int i = 0; i < 31; ++i)
+    for (int i = 0; i < 63; ++i)
     {
         auto p = std::make_unique<ConsoleLinkAudioProcessor>();
         p->setStateInformation(state.getData(), static_cast<int>(state.getSize()));
@@ -612,10 +627,10 @@ void automaticUniqueIds()
         check(!p->hasDuplicateChannelId(), "clone has unique ID before first block");
         copies.push_back(std::move(p));
     }
-    for (const auto& count : global->idUsers[6]) check(count.load() == 1, "32 distinct reservations");
+    for (const auto& count : global->idUsers[6]) check(count.load() == 1, "64 distinct reservations");
     ConsoleLinkAudioProcessor overflow;
     overflow.setStateInformation(state.getData(), static_cast<int>(state.getSize()));
-    check(overflow.apvts.getRawParameterValue("vcaGroup")->load() == 0 && !overflow.hasFreeChannelIds(), "33rd instance stays local rather than duplicates");
+    check(overflow.apvts.getRawParameterValue("vcaGroup")->load() == 0 && !overflow.hasFreeChannelIds(), "65th instance stays local rather than duplicates");
     copies[4].reset();
     overflow.setStateInformation(state.getData(), static_cast<int>(state.getSize()));
     check(overflow.apvts.getRawParameterValue("channelId")->load() == 6 && overflow.hasFreeChannelIds(), "deleted instance frees its ID");
@@ -646,7 +661,7 @@ void fullGroupSetupUndo()
     juce::SharedResourcePointer<GlobalVcaState> global;
     ConsoleLinkAudioProcessor master; set(master, "mode", 1); set(master, "vcaGroup", 6);
     std::vector<std::unique_ptr<ConsoleLinkAudioProcessor>> channels;
-    for (int id = 1; id <= 32; ++id)
+    for (int id = 1; id <= 64; ++id)
     {
         auto p = std::make_unique<ConsoleLinkAudioProcessor>(); set(*p, "channelId", static_cast<float>(id)); set(*p, "vcaGroup", 6);
         channels.push_back(std::move(p));
@@ -656,7 +671,7 @@ void fullGroupSetupUndo()
         check(master.prepareGroup(), "full group can redistribute atomically");
         for (const auto& count : global->idUsers[5]) check(count.load() == 1, "full group permutation keeps unique reservations");
         check(master.undoGroupSetup(), "full group undo succeeds");
-        for (int i = 0; i < 32; ++i)
+        for (int i = 0; i < 64; ++i)
         {
             juce::MemoryBlock state; channels[static_cast<size_t>(i)]->getStateInformation(state);
             const auto xml = juce::AudioProcessor::getXmlFromBinary(state.getData(), static_cast<int>(state.getSize()));
@@ -720,10 +735,13 @@ int main(int argc, char** argv)
     juce::ScopedJuceInitialiser_GUI gui;
     try
     {
+        if (argc > 2 && juce::String(argv[1]) == "--golden") { writeAnalogOffReference(juce::String::fromUTF8(argv[2])); return 0; }
+        if (argc > 1 && juce::String(argv[1]) == "--analog-bench") { analogBenchmark(); return 0; }
+        runAnalogChecks();
         if (argc > 1 && juce::String(argv[1]) == "--scope-bench") { scopeAudioBenchmark(); return 0; }
         if (argc > 1 && juce::String(argv[1]) == "--scope-ui-bench") { scopeUiBenchmark(); return 0; }
-        registration(); stateAndFirstSample(); dspAndRamps(); frequencyAndMeter(); trimAndBypassRamps(); individualChannelBypass(); outputTrimPlacementAndMetering(); sleepingBypassAndWake(); stereoScopeCapture(); ratesAndThreads(); stereoMeterAndResampling(); groupToleranceSetup(); toleranceABAndLatencyGuard(); stereoWidthAndLevelMatch(); discreteStateRoundTrip(); toleranceZeroClearsFilterMemory(); automaticUniqueIds(); linkedNativeHeat(); fullGroupSetupUndo();
-        std::cout << "PASS: registration/conflicts/cleanup/DAW bypass; restored sample zero; group ownership; 5 ms ramps; deterministic signatures/LR; Delta/Mono; HPF/crosstalk; RMS/CLIP; mono; 4 rates/32 IDs/3 tolerances/variable blocks; concurrent automation; RC shelves without all-pass; scope post-fader/closed capture/concurrent FIFO; sleeping bypass/wake/PDC; removed gain migration\n";
+        removedBussHpf(); registration(); stateAndFirstSample(); dspAndRamps(); frequencyAndMeter(); trimAndBypassRamps(); individualChannelBypass(); outputTrimPlacementAndMetering(); sleepingBypassAndWake(); stereoScopeCapture(); ratesAndThreads(); stereoMeterAndResampling(); groupToleranceSetup(); toleranceABAndLatencyGuard(); stereoWidthAndLevelMatch(); discreteStateRoundTrip(); toleranceZeroClearsFilterMemory(); automaticUniqueIds(); linkedNativeHeat(); fullGroupSetupUndo();
+        std::cout << "PASS: registration/conflicts/cleanup/DAW bypass; restored sample zero; group ownership; 5 ms ramps; deterministic signatures/LR; Delta/Mono; HPF/crosstalk; RMS/CLIP; mono; 4 rates/64 IDs/3 tolerances/variable blocks; concurrent automation; RC shelves without all-pass; scope post-fader/closed capture/concurrent FIFO; sleeping bypass/wake/PDC; removed gain migration\n";
         return 0;
     }
     catch (const std::exception& e) { std::cerr << "FAIL: " << e.what() << '\n'; return 1; }

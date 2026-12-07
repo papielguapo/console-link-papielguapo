@@ -1,74 +1,70 @@
 #include "PluginEditor.h"
 #include "PersonalSignature.h"
 using namespace consoleSkin;
+namespace {
+void screw(juce::Graphics& g,float x,float y,float radius){g.setColour(juce::Colours::black.withAlpha(.65f));g.fillEllipse(x-radius,y-radius+1,radius*2,radius*2);g.setGradientFill(juce::ColourGradient(juce::Colour(0xff5d6062),x-radius,y-radius,juce::Colour(0xff121315),x+radius,y+radius,false));g.fillEllipse(x-radius,y-radius,radius*2,radius*2);g.setColour(juce::Colour(0xff08090a));g.drawLine(x-radius*.48f,y+radius*.48f,x+radius*.48f,y-radius*.48f,2);}
+}
+
 void ConsoleLinkAudioProcessorEditor::StereoScope::resized()
 {
     if (getWidth() <= 0 || getHeight() <= 0) return;
-    grid = juce::Image(juce::Image::ARGB, getWidth() * 2, getHeight() * 2, true, juce::SoftwareImageType());
+    grid = juce::Image(juce::Image::ARGB,getWidth()*2,getHeight()*2,true,juce::SoftwareImageType());
     juce::Graphics g(grid); g.addTransform(juce::AffineTransform::scale(2.0f));
-    // Opaque cached backdrop lets JUCE repaint this widget without redrawing the rack underneath.
-    metalPanel(g, {-static_cast<float>(getX()), -static_cast<float>(getY()), static_cast<float>(designWidth()), static_cast<float>(designHeight())});
-    const float w = static_cast<float>(getWidth()), h = static_cast<float>(getHeight());
-    const float cx = w * 0.5f, base = h - 9, radius = juce::jmin(w * 0.5f - 7, h - 22);
-    juce::Path half;
-    half.addCentredArc(cx, base, radius, radius, 0, -juce::MathConstants<float>::halfPi, juce::MathConstants<float>::halfPi, true);
-    half.closeSubPath(); g.setColour(recess.withAlpha(0.9f)); g.fillPath(half);
-    g.setColour(edge.withAlpha(0.65f)); g.strokePath(half, juce::PathStrokeType(0.7f));
-    juce::Path inner;
-    inner.addCentredArc(cx, base, radius * 0.5f, radius * 0.5f, 0, -juce::MathConstants<float>::halfPi, juce::MathConstants<float>::halfPi, true);
-    g.setColour(muted.withAlpha(0.17f)); g.strokePath(inner, juce::PathStrokeType(0.5f));
-    for (float angle : {-juce::MathConstants<float>::pi * 0.25f, 0.0f, juce::MathConstants<float>::pi * 0.25f})
-    {
-        g.setColour(angle == 0 ? orange.withAlpha(0.25f) : muted.withAlpha(0.2f));
-        g.drawLine(cx, base, cx + std::sin(angle) * radius, base - std::cos(angle) * radius, 0.5f);
-    }
-    g.setFont(font(7, true)); g.setColour(muted);
-    g.drawText("STEREO", 0, 0, getWidth(), 10, juce::Justification::centred);
-    g.drawText("L", juce::roundToInt(cx - radius) - 4, getHeight() - 8, 8, 8, juce::Justification::centred);
-    g.drawText("M", juce::roundToInt(cx) - 5, getHeight() - 8, 10, 8, juce::Justification::centred);
-    g.drawText("R", juce::roundToInt(cx + radius) - 4, getHeight() - 8, 8, 8, juce::Justification::centred);
+    const auto box=getLocalBounds().toFloat().reduced(0.5f);
+    g.setColour(recess);g.fillRoundedRectangle(box,3);
+    g.setColour(edge.withAlpha(.65f));g.drawRoundedRectangle(box,3,.8f);
+    const float cx=getWidth()*.5f,cy=getHeight()*.5f+5;
+    const float radius=juce::jmin(getWidth()-16.0f,getHeight()-26.0f)*.5f;
+    juce::Path diamond;
+    diamond.startNewSubPath(cx,cy-radius);diamond.lineTo(cx+radius,cy);
+    diamond.lineTo(cx,cy+radius);diamond.lineTo(cx-radius,cy);diamond.closeSubPath();
+    g.setColour(muted.withAlpha(.6f));g.strokePath(diamond,juce::PathStrokeType(.8f));
+    g.setColour(muted.withAlpha(.22f));g.drawLine(cx-radius,cy,cx+radius,cy,.5f);
+    g.setColour(orange.withAlpha(.3f));g.drawLine(cx,cy-radius,cx,cy+radius,.5f);
+    g.setColour(muted.withAlpha(.25f));
+    const float diagonal=radius*.5f;
+    g.drawLine(cx-diagonal,cy-diagonal,cx+diagonal,cy+diagonal,.5f);
+    g.drawLine(cx-diagonal,cy+diagonal,cx+diagonal,cy-diagonal,.5f);
+    g.setFont(font(7,true));g.setColour(muted);
+    g.drawText("STEREO",0,2,getWidth(),10,juce::Justification::centred);
+    g.drawText("L",3,juce::roundToInt(cy)-4,8,8,juce::Justification::centred);
+    g.drawText("R",getWidth()-11,juce::roundToInt(cy)-4,8,8,juce::Justification::centred);
 }
 void ConsoleLinkAudioProcessorEditor::StereoScope::paint(juce::Graphics& g)
 {
-    if (grid.isValid()) g.drawImage(grid, getLocalBounds().toFloat());
-    const int count = processor.readScopeFrame(frame);
-    if (count > 0)
+    if(grid.isValid())g.drawImage(grid,getLocalBounds().toFloat());
+    const int count=processor.readScopeFrame(frame);
+    if(count>0)
     {
-        lastFrame = juce::Time::getMillisecondCounter();
-        double peakSquared = 0;
-        for (int i = 0; i < count; ++i)
+        lastFrame=juce::Time::getMillisecondCounter();
+        float peak=0;
+        for(int i=0;i<count;++i)
         {
-            const auto& p = frame[static_cast<size_t>(i)];
-            const double m = 0.5 * p.left + 0.5 * p.right;
-            const double s = 0.5 * p.right - 0.5 * p.left;
-            peakSquared = juce::jmax(peakSquared, m * m + s * s);
+            const auto& p=frame[static_cast<size_t>(i)];
+            peak=juce::jmax(peak,juce::jmax(std::abs(p.left),std::abs(p.right)));
         }
-        const float peak = static_cast<float>(std::sqrt(peakSquared));
-        envelope = juce::jmax(0.001f, juce::jmax(peak, envelope * 0.9f));
-        const float w = static_cast<float>(getWidth()), h = static_cast<float>(getHeight());
-        const float cx = w * 0.5f, base = h - 9, radius = juce::jmin(w * 0.5f - 7, h - 22);
-        const float zoom = radius * 0.92f / envelope;
+        envelope=juce::jmax(.001f,juce::jmax(peak,envelope*.9f));
+        const float cx=getWidth()*.5f,cy=getHeight()*.5f+5;
+        const float radius=juce::jmin(getWidth()-16.0f,getHeight()-26.0f)*.5f;
+        const float zoom=radius*.92f/envelope;
         trace.clear();
-        const int displayStep = juce::jmax(1, (count + 127) / 128);
-        for (int i = 0; i < count; i += displayStep)
+        const int displayStep=juce::jmax(1,(count+127)/128);
+        for(int i=0;i<count;i+=displayStep)
         {
-            const auto& p = frame[static_cast<size_t>(i)];
-            float m = 0.5f * p.left + 0.5f * p.right, s = 0.5f * p.right - 0.5f * p.left;
-            // Fold both coordinates together: L-only stays left, R-only stays right.
-            if (m < 0) { m = -m; s = -s; }
-            const float x = cx + juce::jlimit(-radius, radius, s * zoom);
-            const float y = base - juce::jlimit(0.0f, radius, m * zoom);
-            // Separate short marks avoid inventing lines between unrelated sampled instants.
-            trace.startNewSubPath(x - 0.1f, y); trace.lineTo(x + 0.1f, y);
+            const auto& p=frame[static_cast<size_t>(i)];
+            const float m=.5f*p.left+.5f*p.right,s=.5f*p.right-.5f*p.left;
+            const float x=cx+juce::jlimit(-radius,radius,s*zoom);
+            const float y=cy-juce::jlimit(-radius,radius,m*zoom);
+            trace.startNewSubPath(x-.1f,y);trace.lineTo(x+.1f,y);
         }
-        opacity = juce::jlimit(0.0f, 0.8f, peak * 8000);
+        opacity=juce::jlimit(0.0f,.8f,peak*8000);
     }
-    else if (juce::Time::getMillisecondCounter() - lastFrame > processor.getMeterIdleThresholdMs()) opacity *= 0.8f;
-    if (opacity > 0.01f)
+    else if(juce::Time::getMillisecondCounter()-lastFrame>processor.getMeterIdleThresholdMs())opacity*=.8f;
+    if(opacity>.01f)
     {
-        const auto colour = processor.getStereoCorrelation() < -0.05f ? juce::Colour(0xffe89065) : orange;
+        const auto colour=processor.getStereoCorrelation()<-.05f?juce::Colour(0xffe89065):orange;
         g.setColour(colour.withAlpha(opacity));
-        g.strokePath(trace, juce::PathStrokeType(0.75f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        g.strokePath(trace,juce::PathStrokeType(.75f,juce::PathStrokeType::curved,juce::PathStrokeType::rounded));
     }
 }
 void ConsoleLinkAudioProcessorEditor::OutputLevelMeter::tick()
@@ -86,33 +82,37 @@ void ConsoleLinkAudioProcessorEditor::OutputLevelMeter::tick()
 }
 void ConsoleLinkAudioProcessorEditor::OutputLevelMeter::paint(juce::Graphics& g)
 {
-    const float top = 14, bottom = static_cast<float>(getHeight() - 32);
-    const auto pos = [=](float db) { return bottom - juce::jlimit(0.0f, 1.0f, (db + 60) / 66) * (bottom - top); };
-    g.setFont(font(8, true));
-    for (int c = 0; c < 2; ++c)
+    const float top=16,bottom=static_cast<float>(getHeight()-42),height=bottom-top;
+    const auto pos=[=](float db){return bottom-juce::jlimit(0.0f,1.0f,(db+60)/66)*height;};
+    constexpr int steps=48;
+    juce::ColourGradient thermal(juce::Colour(0xff3484df),0,0,juce::Colour(0xffe85b50),0,1,false);
+    thermal.addColour(.35,juce::Colour(0xff4bbdd3));
+    thermal.addColour(.65,juce::Colour(0xffedcf65));thermal.addColour(.85,orange);
+    for(int c=0;c<2;++c)
     {
-        const float x = 1.0f + static_cast<float>(c) * 8;
-        g.setColour(text); g.drawText(c == 0 ? "L" : "R", static_cast<int>(x) - 1, 0, 8, 11, juce::Justification::centred);
-        g.setColour(juce::Colour(0xff060708)); g.fillRect(x, top, 5.0f, bottom - top);
-        const float stops[] {-60, -18, 0, 6};
-        const juce::Colour colours[] {juce::Colour(0xff79be81), orange, juce::Colour(0xffef6a60)};
-        for (int i = 0; i < 3; ++i)
+        const float x=1.0f+static_cast<float>(c)*12;
+        g.setColour(recess);g.fillRoundedRectangle(x-1,top-2,9,height+4,2);
+        const float normalized=juce::jlimit(0.0f,1.0f,(peaks[static_cast<size_t>(c)]+60)/66);
+        for(int step=0;step<steps;++step)
         {
-            const float high = juce::jmin(peaks[static_cast<size_t>(c)], stops[i + 1]);
-            if (high > stops[i]) { g.setColour(colours[i]); g.fillRect(x, pos(high), 5.0f, pos(stops[i]) - pos(high)); }
+            const float level=static_cast<float>(step)/steps;
+            g.setColour(level<normalized?thermal.getColourAtPosition(level):juce::Colour(0xff24292b));
+            g.fillRect(x,bottom-(static_cast<float>(step)+1)*height/steps,7.0f,height/steps-1);
         }
+        g.setFont(font(8,true));g.setColour(muted);
+        g.drawText(c==0?"L":"R",juce::roundToInt(x)-2,0,11,12,juce::Justification::centred);
+        const float peak=peaks[static_cast<size_t>(c)];
+        g.setColour(peak>0?juce::Colour(0xffff635b):muted);g.setFont(font(7,true));
+        g.drawText(juce::String(c==0?"L ":"R ")+(peak<=-60?juce::String("-inf"):juce::String(peak,1)),
+                   0,getHeight()-34+c*11,getWidth(),11,juce::Justification::centredLeft);
     }
-    for (int db : {-60, -48, -36, -24, -12, -6, 0, 6})
+    for(int db:{-60,-48,-36,-24,-12,-6,0,6})
     {
-        g.setColour(db == 0 ? orange : muted);
-        g.drawText((db > 0 ? "+" : "") + juce::String(db), 17, juce::roundToInt(pos(static_cast<float>(db))) - 5, 17, 10, juce::Justification::centredLeft);
+        g.setColour(db==0?orange:muted);g.setFont(font(7));
+        g.drawText((db>0?"+":"")+juce::String(db),23,juce::roundToInt(pos(static_cast<float>(db)))-5,21,10,juce::Justification::centredLeft);
     }
-    g.setColour(orange); g.drawHorizontalLine(juce::roundToInt(pos(0)), 0, 15);
-    g.setColour(muted); g.setFont(font(7, true));
-    const float peak = juce::jmax(peaks[0], peaks[1]);
-    g.setColour(peak > 0 ? juce::Colour(0xffff635b) : text); g.setFont(font(8, true));
-    g.drawText(peak <= -60 ? "-inf" : juce::String(peak, 1), 0, getHeight() - 22, getWidth(), 12, juce::Justification::centred);
-    g.setColour(muted); g.setFont(font(7, true)); g.drawText("dBFS", 0, getHeight() - 10, getWidth(), 8, juce::Justification::centred);
+    g.setColour(orange);g.drawHorizontalLine(juce::roundToInt(pos(0)),0,20);
+    g.setColour(muted);g.setFont(font(7,true));g.drawText("dBFS",0,getHeight()-10,getWidth(),8,juce::Justification::centred);
 }
 void ConsoleLinkAudioProcessorEditor::OutputMeter::paint(juce::Graphics& g)
 {
@@ -131,7 +131,7 @@ void ConsoleLinkAudioProcessorEditor::OutputMeter::paint(juce::Graphics& g)
         g.drawText(c == 0 ? "L" : "R", 5, static_cast<int>(y) - 4, 14, 12, juce::Justification::centred);
         g.setColour(juce::Colour(0xff050607)); g.fillRect(x - 1, y - 1, width + 2, 7.0f);
         const float stops[] {-60, -18, -6, 6};
-        const juce::Colour colours[] {juce::Colour(0xff79be81), orange, juce::Colour(0xffef6a60)};
+        const juce::Colour colours[] {juce::Colour(0xff3484df), orange, juce::Colour(0xffe85b50)};
         for (int i = 0; i < 3; ++i)
         {
             const float left = pos(stops[i]), right = juce::jmin(pos(db), pos(stops[i + 1]));
@@ -203,9 +203,9 @@ ConsoleLinkAudioProcessorEditor::ConsoleLinkAudioProcessorEditor(ConsoleLinkAudi
     const int savedWidth = processor.getEditorWidth();
     setLookAndFeel(&look);
     canvas.setInterceptsMouseClicks(false, true); addAndMakeVisible(canvas);
-    mode.addItemList({ "Channel", "Buss" }, 1);
+    mode.addItemList({ "Channel", "VCA" }, 1);
     channelId.setComponentID("channelId");
-    for (int i = 1; i <= 32; ++i) channelId.addItem(juce::String(i).paddedLeft('0', 2), i);
+    for (int i = 1; i <= 64; ++i) channelId.addItem(juce::String(i).paddedLeft('0', 2), i);
     group.addItem("Off", 1);
     for (int i = 1; i <= 8; ++i) group.addItem(juce::String(i), i + 1);
     quality.addItemList({ "Off / Native", "2-point linear", "6-point Hermite", "16-point sinc", "24-point sinc", "32-point sinc", "64-point sinc", "128-point sinc", "256-point sinc", "512-point sinc" }, 1);
@@ -219,7 +219,7 @@ ConsoleLinkAudioProcessorEditor::ConsoleLinkAudioProcessorEditor(ConsoleLinkAudi
         knob->setLookAndFeel(&look);
         knob->setColour(juce::Slider::textBoxBackgroundColourId, recess);
         knob->setColour(juce::Slider::textBoxOutlineColourId, recess);
-        knob->setColour(juce::Slider::textBoxTextColourId, text);
+        knob->setColour(juce::Slider::textBoxTextColourId, orange);
         knob->setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
         knob->setTextBoxStyle(juce::Slider::TextBoxBelow, false, 88, 20);
         knob->setTextValueSuffix(knob == &tolerance ? " %" : (knob == &heatDrive || knob == &heatTone ? "" : " dB"));
@@ -263,18 +263,27 @@ ConsoleLinkAudioProcessorEditor::ConsoleLinkAudioProcessorEditor(ConsoleLinkAudi
     effectiveLabel.setInterceptsMouseClicks(false, false);
     canvas.addAndMakeVisible(heatMeter);
     bypassAll.setComponentID("consoleBypass");
-    label(outputTrimLabel, "TRIM"); label(outputMeterLabel, "PEAK");
+    analogButton.setComponentID("analogSwitch");canvas.addAndMakeVisible(analogButton);
+    analogButton.onClick = [this] { processor.toggleAnalogFromUi();analogButton.setToggleState(processor.getAnalogActive(),juce::dontSendNotification); };
+    analogButton.setTooltip("ANALOG: microvariaciones independientes L/R de respuesta y fase, con deriva suave y sin ruido anadido. Diferencia L/R regula su separacion (0% = iguales). L/R LINK solo enlaza la firma fija de Tolerance. VCA controla el grupo; Channel permite excluir su pista. Sin VCA es local.");
+    heatBypass.setComponentID("heatSwitch"); heatExclude.setComponentID("heatSwitch");
+    heatBypass.setButtonText("HEAT"); heatExclude.setButtonText("HEAT");
+    label(outputTrimLabel, "TRIM"); label(outputMeterLabel, "OUT");
     outputTrimLabel.setFont(font(11, true)); outputMeterLabel.setFont(font(9, true));
-    outputTrim.setSliderStyle(juce::Slider::LinearVertical);
-    outputTrim.setTextBoxStyle(juce::Slider::TextBoxBelow, false, 52, 20);
+    outputTrim.setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
+    outputTrim.setRotaryParameters(juce::MathConstants<float>::pi * 1.25f, juce::MathConstants<float>::pi * 2.75f, true);
+    outputTrim.setTextBoxStyle(juce::Slider::TextBoxBelow, false, 88, 20);
+    outputTrim.setColour(juce::Slider::textBoxBackgroundColourId, recess);
+    outputTrim.setColour(juce::Slider::textBoxOutlineColourId, recess);
+    outputTrim.setColour(juce::Slider::textBoxTextColourId, orange);
     outputTrim.setTextValueSuffix(" dB"); outputTrim.setNumDecimalPlacesToDisplay(1);
     outputTrim.setDoubleClickReturnValue(true, 0.0);
     outputTrim.setVelocityModeParameters(0.35, 1, 0, true, static_cast<juce::ModifierKeys::Flags>(juce::ModifierKeys::shiftModifier | juce::ModifierKeys::ctrlModifier));
-    outputTrim.setTooltip("Ganancia de salida despues del procesamiento, +/-12 dB. No cambia el empuje hacia HEAT. Doble clic: 0 dB; Shift/Ctrl: ajuste fino.");
+    outputTrim.setTooltip("Ganancia de salida despues del procesamiento, +/-48 dB. No cambia el empuje hacia HEAT. Doble clic: 0 dB; Shift/Ctrl: ajuste fino.");
     canvas.addAndMakeVisible(outputTrim); canvas.addAndMakeVisible(outputMeter);
     canvas.addAndMakeVisible(stereoScope); stereoScope.setComponentID("stereoScope");
-    stereoScope.setTooltip("Estereoscopio post-fader: centro vertical = mono; apertura = estereo; horizontal/tono rojizo = contrafase. Zoom visual automatico, no nivel absoluto. Correlacion numerica a frecuencia completa.");
-    outputMeter.setTooltip("Picos de muestra L/R de salida despues de TRIM. Marca 0 dBFS y tramo rojo por encima de 0.");
+    stereoScope.setTooltip("Estereoscopio post-fader en diamante: vertical = mono, horizontal/tono rojizo = contrafase. Zoom visual automatico, no nivel absoluto. Correlacion numerica a frecuencia completa.");
+    outputMeter.setTooltip("Picos de muestra L/R de salida despues de TRIM. Escala termica azul-rojo y marca de 0 dBFS.");
     heatMeter.setTooltip("Actividad HEAT: residual sin ganancia limpia ni DC, escala logaritmica. Tono/fase tambien pueden contribuir. No es THD.");
     heatExclude.setTooltip("Excluye solo HEAT de esta pista; mantiene VCA, Tolerance y utilidades.");
     heatBypass.setTooltip("Bypass HEAT en todos los Channel del grupo. HEAT es 1x / cero latencia.");
@@ -294,14 +303,14 @@ ConsoleLinkAudioProcessorEditor::ConsoleLinkAudioProcessorEditor(ConsoleLinkAudi
     group.setTooltip("Mismo grupo en las pistas y un solo Buss controlador.");
     trim.setTooltip("PREAMP: ganancia limpia antes de HEAT; aumenta o reduce su empuje. Doble clic: 0 dB; Shift/Ctrl: ajuste fino.");
     tolerance.setTooltip("0-200%: microganancia y dos etapas RC de fase minima, sin all-pass decorrelador. Doble clic: 100%.");
-    lrLink.setTooltip("ON: misma firma L/R. OFF: semilla R = ID + 32.");
+    lrLink.setTooltip("Enlaza la firma fija de Tolerance: ON = igual L/R; OFF = variacion R independiente. ANALOG conserva sus propias microvariaciones L/R, reguladas por Diferencia L/R en el menu.");
     phase.setTooltip("Invierte la polaridad con rampa de 5 ms.");
     delta.setTooltip("Escucha wet - dry. El dry es la entrada original de esta instancia.");
     randomise.setTooltip("Asigna un ID libre en el grupo.");
     follow.setTooltip("Sigue Tolerance del Buss. Sin Buss usa el ajuste local. Al apagarlo recupera el porcentaje local guardado.");
     globalTolerance.setTooltip("Tolerance global 0-200%. Solo modifica los Channel en FOLLOW no bloqueados. Doble clic: 100%.");
     randomise.setTooltip("Busca un ID diferente y libre dentro del grupo. No cambia si todos estan ocupados.");
-    setResizable(true, true); setResizeLimits(164, 240, 1100, 2530);
+    setResizable(true, true); setResizeLimits(164, 291, 672, 1190);
     getConstrainer()->setFixedAspectRatio(static_cast<double>(designWidth()) / designHeight());
     const int width = savedWidth;
     setSize(width, juce::roundToInt(static_cast<double>(width) * static_cast<double>(designHeight()) / designWidth()));
@@ -322,7 +331,7 @@ void ConsoleLinkAudioProcessorEditor::updateMode()
     visible(!buss, { &channelId, &idLabel, &randomise, &lrLink, &follow, &tolerance, &toleranceLabel, &phase, &delta, &heatExclude });
     visible(buss, { &quality, &qualityLabel, &globalTolerance, &globalToleranceLabel, &heatDrive, &heatTone, &heatDriveLabel, &heatToneLabel, &heatBypass });
     bypassAll.setVisible(true);
-    bypassAll.setButtonText("BYPASS");
+    bypassAll.setButtonText("IN");
     bypassAll.setTooltip(buss ? "A/B de todas las instancias CONSOLE LINK del grupo. No controla otros plugins."
         : "Bypass de esta instancia Channel completa: Tolerance, Trim, HEAT y utilidades. Rampa de 5 ms; no afecta a otras pistas.");
     idLabel.setColour(juce::Label::textColourId, orange);
@@ -336,6 +345,8 @@ void ConsoleLinkAudioProcessorEditor::updateMode()
 void ConsoleLinkAudioProcessorEditor::timerCallback()
 {
     useSoftwareRenderer();
+    analogButton.setToggleState(processor.getAnalogActive(),juce::dontSendNotification);
+    analogButton.setEnabled(!buss || !processor.hasMasterConflict());
     stereoScope.setCaptureActive(isShowing()); stereoScope.repaint();
     if (buss != (processor.apvts.getRawParameterValue("mode")->load() > 0.5f)) updateMode();
     const bool conflict = buss && processor.hasMasterConflict();
@@ -411,7 +422,7 @@ void ConsoleLinkAudioProcessorEditor::showSetupMenu()
     }
     else menu.addSectionHeader("CORRELACION L/R: " + juce::String(processor.getStereoCorrelation(), 2));
     juce::PopupMenu zoom;
-    constexpr int widths[] {180, 232, 360, 500, 748};
+    constexpr int widths[] {180, 232, 300, 480, 672};
     for (int i = 0; i < 5; ++i)
         zoom.addItem(100 + i, juce::String(widths[i]) + " x " + juce::String(juce::roundToInt(widths[i] * static_cast<double>(designHeight()) / designWidth())), true, std::abs(getWidth() - widths[i]) < 3);
     menu.addSeparator(); menu.addSubMenu("Tamano / Zoom", zoom);
@@ -420,7 +431,7 @@ void ConsoleLinkAudioProcessorEditor::showSetupMenu()
         if (safe == nullptr || action == 0) return;
         if (action >= 100 && action <= 104)
         {
-            constexpr int sizes[] {180, 232, 360, 500, 748};
+            constexpr int sizes[] {180, 232, 300, 480, 672};
             safe->setSize(sizes[action - 100], juce::roundToInt(sizes[action - 100] * static_cast<double>(safe->designHeight()) / safe->designWidth()));
             return;
         }
@@ -443,74 +454,58 @@ void ConsoleLinkAudioProcessorEditor::showSetupMenu()
 }
 void ConsoleLinkAudioProcessorEditor::paint(juce::Graphics& g)
 {
-    const float factor = static_cast<float>(getWidth()) / designWidth();
-    g.addTransform(juce::AffineTransform::scale(factor));
-    const float height = static_cast<float>(designHeight());
-    metalPanel(g, { 0, 0, static_cast<float>(designWidth()), height });
-    g.setGradientFill(juce::ColourGradient(juce::Colour(0xffa4a7aa), 0, 0, juce::Colour(0xff36383c), static_cast<float>(designWidth()), height, false));
-    g.drawRoundedRectangle(2, 2, static_cast<float>(designWidth() - 4), height - 4, 10, 2);
-    for (const auto& point : { juce::Point<float>(9, 9), {351, 9}, {9, height - 9}, {351, height - 9} })
-        g.drawImage(artwork().getClippedImage({40, 40, 80, 80}), {point.x - 5, point.y - 5, 10, 10});
-    g.setColour(juce::Colours::black.withAlpha(0.8f)); g.setFont(font(21, true));
-    g.drawText("CONSOLE LINK", 17, 15, 226, 27, juce::Justification::centred);
-    g.setColour(text); g.drawText("CONSOLE LINK", 17, 14, 226, 27, juce::Justification::centred);
-    g.setColour(groupColour(group.getSelectedId() - 1)); g.fillRoundedRectangle(163, 50, 3, 16, 1);
-    g.setColour(muted); g.setFont(font(11, true)); g.drawText("VCA", 132, 50, 29, 17, juce::Justification::centred);
-    const auto status = processor.getLinkStatus();
-    g.setColour(processor.hasMasterConflict() || processor.hasDuplicateChannelId() ? orange : muted); g.setFont(font(10, true));
-    g.drawText(status, 15, 72, 230, 14, juce::Justification::centred);
-    if (buss)
+    g.addTransform(juce::AffineTransform::scale(getWidth()/420.0f));
+    g.fillAll(background); metalPanel(g,{0,0,420,744});
+    g.setGradientFill(juce::ColourGradient(juce::Colour(0xff727579),0,0,juce::Colour(0xff202225),420,744,false));
+    g.drawRect(1,1,418,742,2);
+    screw(g,105,22,8); screw(g,315,22,8); screw(g,105,721,8); screw(g,315,721,8);
+    g.setColour(text); g.setFont(font(18,true));
+    g.drawText("CONSOLE LINK",116,9,188,20,juce::Justification::centred);
+    g.setColour(orange); g.setFont(font(7,true));
+    g.drawText("STEREO / 500",131,29,158,11,juce::Justification::centred);
+    g.setColour(text.withAlpha(.65f)); g.drawRoundedRectangle(20,45,380,655,13,1.1f);
+    g.setColour(groupColour(group.getSelectedId()-1)); g.fillRoundedRectangle(193,65,3,16,1);
+    g.setColour(muted); g.setFont(font(11,true)); g.drawText("VCA",162,65,29,17,juce::Justification::centred);
+    g.setColour(processor.hasMasterConflict()||processor.hasDuplicateChannelId()?orange:muted);
+    g.setFont(font(10,true)); g.drawText(processor.getLinkStatus(),44,89,268,16,juce::Justification::centred);
+    g.setColour(edge.withAlpha(.45f)); g.drawVerticalLine(318,112,486);
+    g.setColour(orange); g.setFont(font(12,true));
+    g.drawText(buss ? "HEAT" : "CHANNEL",56,110,240,20,juce::Justification::centred);
+    g.setColour(orange.withAlpha(.45f)); g.drawHorizontalLine(120,56,131); g.drawHorizontalLine(120,221,296);
+    if (!buss)
     {
-        metalPanel(g, {12, 90, 236, 156});
-        metalPanel(g, {12, 254, 236, 184});
-        metalPanel(g, {12, 446, 236, 58});
-        g.setColour(orange); g.setFont(font(11, true));
-        g.drawText("HEAT", 22, 259, 216, 16, juce::Justification::centred);
-
+        g.setColour(muted); g.setFont(font(10,true));
+        g.drawText("1X NATIVE / 0 LATENCY",44,670,332,18,juce::Justification::centred);
+        g.setColour(orange); g.setFont(font(10,true)); g.drawText("HEAT",184,278,112,14,juce::Justification::centred);
     }
-    else
-    {
-        metalPanel(g, {12, 90, 236, 128});
-        metalPanel(g, {12, 226, 236, 212});
-        metalPanel(g, {12, 446, 236, 58});
-        g.setColour(orange); g.setFont(font(11, true));
-        g.drawText("HEAT", 22, 394, 216, 16, juce::Justification::centred);
-        g.setColour(muted);
-        g.setFont(font(10, true));
-        g.drawText("1X NATIVE / 0 LATENCY", 20, 632, 220, 16, juce::Justification::centred);
-    }
-    g.setColour(edge.withAlpha(0.45f)); g.drawVerticalLine(258, 16, height - 16);
-    sv::drawPersonalSignature(g, {72, height - 24, 116, 15}, text.withAlpha(0.85f));
+    sv::drawPersonalSignature(g,{158,710,104,23},text);
 }
 void ConsoleLinkAudioProcessorEditor::resized()
 {
     const float factor = static_cast<float>(getWidth()) / designWidth();
-    canvas.setBounds(0, 0, designWidth(), designHeight()); canvas.setTransform(juce::AffineTransform::scale(factor));
+    canvas.setBounds(0,0,designWidth(),designHeight()); canvas.setTransform(juce::AffineTransform::scale(factor));
     processor.setEditorWidth(getWidth());
     modeLabel.setVisible(false); groupLabel.setVisible(false);
-    mode.setBounds(16, 47, 111, 23); group.setBounds(173, 47, 71, 23);
-    constexpr int buttonWidth = 72, buttonHeight = 24;
-    idLabel.setBounds(18, 104, 125, 17); channelId.setBounds(22, 127, 110, 81); randomise.setBounds(156, 128, buttonWidth, buttonHeight);
-    lrLink.setBounds(156, 156, buttonWidth, buttonHeight); follow.setBounds(156, 184, buttonWidth, buttonHeight);
-    toleranceLabel.setBounds(18, 234, 106, 19); trimLabel.setBounds(136, 234, 106, 19);
-    tolerance.setBounds(19, 258, 104, 114); trim.setBounds(137, 258, 104, 114);
-    phase.setBounds(18, 463, buttonWidth, buttonHeight); delta.setBounds(94, 463, buttonWidth, buttonHeight); heatExclude.setBounds(170, 463, buttonWidth, buttonHeight);
-    heatExclude.setButtonText("BYPASS");
-    meter.setBounds(14, 512, 232, 90);
-    effectiveLabel.setBounds(27, 352, 88, 20);
-    bypassAll.setBounds(276, 628, 64, 64);
-    outputTrimLabel.setBounds(264, 92, 52, 20); outputTrim.setBounds(262, 118, 56, 488);
-    outputMeterLabel.setBounds(320, 92, 34, 20); outputMeter.setBounds(320, 118, 34, 488);
-    stereoScope.setBounds(264, 18, 88, 64);
-    heatMeter.setBounds(22, 416, 216, 14);
-    if (buss)
-    {
-        qualityLabel.setBounds(14, 629, 76, 18); quality.setBounds(92, 626, 152, 24);
-        heatDriveLabel.setBounds(18, 282, 106, 16); heatToneLabel.setBounds(136, 282, 106, 16);
-        heatDrive.setBounds(19, 298, 104, 114); heatTone.setBounds(137, 298, 104, 114);
-        globalToleranceLabel.setBounds(22, 96, 216, 19);
-        globalToleranceLabel.setFont(font(12, true));
-        globalTolerance.setBounds(78, 118, 104, 114);
-        heatBypass.setBounds(18, 463, 224, buttonHeight);
-    }
+    mode.setBounds(46,62,111,23); group.setBounds(203,62,109,23);
+    // Every rotary control uses the same dimensions, including its value display.
+    constexpr int knobWidth = 104, knobHeight = 114;
+    const auto knob = [=](juce::Slider& slider,int x,int y){slider.setBounds(x,y,knobWidth,knobHeight);};
+    outputTrimLabel.setBounds(184,338,112,20);knob(outputTrim,188,360);
+    outputMeterLabel.setBounds(328,114,44,20);outputMeter.setBounds(328,140,44,346);
+    toleranceLabel.setBounds(56,338,112,20);knob(tolerance,60,360);
+    globalToleranceLabel.setText("TOLERANCE",juce::dontSendNotification);
+    globalToleranceLabel.setBounds(56,338,112,20);globalToleranceLabel.setFont(font(12,true));
+    knob(globalTolerance,60,360);effectiveLabel.setBounds(68,454,88,20);
+    heatDriveLabel.setBounds(56,138,112,20);heatToneLabel.setBounds(184,138,112,20);
+    knob(heatDrive,60,160);knob(heatTone,188,160);
+    trimLabel.setBounds(56,138,112,20);knob(trim,60,160);
+    idLabel.setBounds(184,138,112,18);channelId.setBounds(188,160,104,32);
+    randomise.setBounds(188,200,104,22);lrLink.setBounds(188,225,104,22);follow.setBounds(188,250,104,22);
+    phase.setBounds(60,278,44,22);delta.setBounds(112,278,44,22);
+    heatMeter.setBounds(56,buss ? 284 : 304,240,14);
+    meter.setBounds(44,484,232,90);stereoScope.setBounds(284,484,92,92);
+    heatBypass.setBounds(82,585,76,76);heatExclude.setBounds(82,585,76,76);
+    analogButton.setBounds(172,585,76,76);
+    bypassAll.setBounds(262,585,76,76);
+    qualityLabel.setBounds(44,671,76,18);quality.setBounds(122,668,174,24);
 }

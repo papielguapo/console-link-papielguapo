@@ -57,20 +57,26 @@ public:
         juce::ignoreUnused(pos);
         const float radius = d * 0.32f, ring = d * 0.395f, angle = start + displayPos * (end - start);
         const float alpha = slider.isEnabled() ? 1.0f : 0.35f;
-        for (int i = 0; i <= 20; ++i)
+        const bool hardware = static_cast<bool>(slider.getProperties().getWithDefault("hardwareScale", false));
+        for (int i = 0; !hardware && i <= 20; ++i)
         {
             const float a = start + static_cast<float>(i) / 20 * (end - start);
             g.setColour(muted.withAlpha((i % 5 == 0 ? 0.9f : 0.45f) * alpha));
             g.drawLine(c.x + std::sin(a) * d * 0.44f, c.y - std::cos(a) * d * 0.44f, c.x + std::sin(a) * d * 0.48f, c.y - std::cos(a) * d * 0.48f, 1.1f);
         }
         juce::Path track; track.addCentredArc(c.x, c.y, ring, ring, 0, start, end, true);
-        g.setColour(recess); g.strokePath(track, juce::PathStrokeType(6));
+        const bool blueAccent = static_cast<bool>(slider.getProperties().getWithDefault("blueAccent", false));
+        if (blueAccent) { g.setColour(cyan.withAlpha(0.10f * alpha)); g.strokePath(track, juce::PathStrokeType(9)); }
+        g.setColour(blueAccent ? cyan.withAlpha(0.35f * alpha) : recess); g.strokePath(track, juce::PathStrokeType(6));
         const float middle = slider.getMinimum() < 0 ? (start + end) * 0.5f : start;
         juce::Path arc; arc.addCentredArc(c.x, c.y, ring, ring, 0, juce::jmin(middle, angle), juce::jmax(middle, angle), true);
-        const auto accent = slider.getValue() < -0.05 ? cyan : orange;
+        const auto accent = blueAccent || slider.getValue() < -0.05 ? cyan : orange;
         g.setColour(accent.withAlpha(0.13f * alpha)); g.strokePath(arc, juce::PathStrokeType(8));
         g.setColour(accent.withAlpha(alpha)); g.strokePath(arc, juce::PathStrokeType(3.2f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        g.setColour(juce::Colours::black.withAlpha(0.25f)); g.fillEllipse(c.x - radius - 4, c.y - radius, radius * 2 + 8, radius * 2 + 8);
         g.setColour(juce::Colours::black.withAlpha(0.8f)); g.fillEllipse(c.x - radius - 1, c.y - radius + 1, radius * 2 + 2, radius * 2 + 2);
+        g.setGradientFill(juce::ColourGradient(juce::Colour(0xffa4a8aa),c.x-radius,c.y-radius,juce::Colour(0xff121416),c.x+radius,c.y+radius,false));
+        g.drawEllipse(c.x-radius-1,c.y-radius-1,radius*2+2,radius*2+2,1.2f);
         juce::Graphics::ScopedSaveState cap(g);
         g.addTransform(juce::AffineTransform::rotation(angle - juce::MathConstants<float>::twoPi - juce::degreesToRadians(24.0f), c.x, c.y));
         juce::Path circle; circle.addEllipse(c.x - radius, c.y - radius, 2 * radius, 2 * radius); g.reduceClipRegion(circle);
@@ -110,18 +116,18 @@ public:
     void drawToggleButton(juce::Graphics& g, juce::ToggleButton& button, bool highlighted, bool down) override
     {
         const auto r = button.getLocalBounds().toFloat().reduced(1);
-        const bool on = button.getToggleState(); const float alpha = button.isEnabled() ? 1.0f : 0.35f;
-        if (button.getComponentID() == "consoleBypass")
+        const bool hardware = button.getComponentID() == "consoleBypass" || button.getComponentID() == "heatSwitch" || button.getComponentID() == "analogSwitch";
+        const bool inverse = hardware && button.getComponentID() != "analogSwitch";
+        const bool on = inverse ? !button.getToggleState() : button.getToggleState(); const float alpha = button.isEnabled() ? 1.0f : 0.35f;
+        if (hardware)
         {
-            g.setColour(recess); g.fillRoundedRectangle(r, 2);
-            g.setColour(edge.withAlpha(alpha)); g.drawRoundedRectangle(r.reduced(0.5f), 2, 1);
-            const auto face = r.reduced(4).translated(0, down ? 1.0f : 0.0f);
-            g.setGradientFill(juce::ColourGradient(on ? juce::Colour(0xffd69a4a) : juce::Colour(0xff696e72), face.getX(), face.getY(),
-                on ? juce::Colour(0xff8c5c2d) : juce::Colour(0xff383c40), face.getX(), face.getBottom(), false));
-            g.fillRoundedRectangle(face, 1);
-            g.setColour(on ? juce::Colour(0xffffd18a) : muted); g.fillRect(face.getX() + 5, face.getY() + 5, face.getWidth() - 10, 2.0f);
-            g.setColour((on ? recess : text).withAlpha(alpha)); g.setFont(font(10.5f, true));
-            g.drawText(button.getButtonText(), face.withTrimmedTop(7), juce::Justification::centred);
+            g.setColour(juce::Colours::black.withAlpha(.8f));g.fillRoundedRectangle(r.translated(1,2),3);
+            g.setColour(recess);g.fillRoundedRectangle(r,3);g.setColour(edge);g.drawRoundedRectangle(r.reduced(.5f),3,1);
+            const bool red=button.getComponentID()=="heatSwitch";
+            const auto face=r.reduced(4).translated(0,down?1.0f:0.0f);
+            g.setGradientFill(juce::ColourGradient(on?(red?juce::Colour(0xffd75a4c):juce::Colour(0xffd69a4a)):juce::Colour(0xff5d6265),face.getX(),face.getY(),on?(red?juce::Colour(0xff87342b):juce::Colour(0xff8c5c2d)):juce::Colour(0xff292d30),face.getX(),face.getBottom(),false));g.fillRoundedRectangle(face,2);
+            g.setColour((on?(red?juce::Colour(0xffffb1a6):juce::Colour(0xffffd18a)):juce::Colour(0xff757a7d)).withAlpha(alpha));g.fillRoundedRectangle(face.getX()+7,face.getY()+7,face.getWidth()-14,2,1);
+            g.setColour((on&&!red?recess:text).withAlpha(alpha));g.setFont(font(button.getButtonText()=="IN"?22.0f:14.0f,true));g.drawFittedText(button.getButtonText(),face.withTrimmedTop(7).toNearestInt().reduced(3),juce::Justification::centred,2);
             return;
         }
         g.setGradientFill(juce::ColourGradient(juce::Colour(down ? 0xff202023 : 0xff424245), r.getX(), r.getY(), juce::Colour(0xff242426), r.getX(), r.getBottom(), false));

@@ -7,6 +7,7 @@
 #include <utility>
 #include "FLResamplingEngine.h"
 #include "NativeHeat.h"
+#include "AnalogDrift.h"
 
 class ConsoleLinkAudioProcessor;
 struct ChannelGroupSnapshot
@@ -24,9 +25,9 @@ struct GlobalVcaState
     std::atomic<int> activeSlaves[8];
     std::atomic<float> groupTolerance[8];
     std::atomic<float> groupHeatDrive[8], groupHeatTone[8];
-    std::atomic<bool> groupHeatBypass[8];
+    std::atomic<bool> groupHeatBypass[8], groupAnalog[8];
     std::atomic<bool> groupToleranceBypass[8], groupHostBypassed[8];
-    std::array<std::array<std::atomic<int>, 32>, 8> idUsers {};
+    std::array<std::array<std::atomic<int>, 64>, 8> idUsers {};
     // Lifetime-protected registry for explicit UI actions only. Audio never locks it.
     juce::CriticalSection registryMutex;
     std::vector<ConsoleLinkAudioProcessor*> instances;
@@ -73,6 +74,8 @@ public:
     void resetOutputClip(int channel = -1) noexcept;
     int getEditorWidth() const noexcept { return editorWidth.load(); }
     void setEditorWidth(int width) noexcept { editorWidth.store(juce::jlimit(164, 1100, width)); }
+    bool getAnalogActive() const noexcept;
+    void toggleAnalogFromUi();
     bool hasMasterConflict() const noexcept { return conflict.load(std::memory_order_relaxed); }
     int getLinkedChannelCount() const noexcept;
     void randomiseChannelId();
@@ -100,10 +103,10 @@ public:
 private:
     enum Param { mode, channelId, vcaGroup, localTrim, bypassAll,
                  lrLink, tolerance, phaseInvert, delta, hpf22, slew, crosstalk, mono, resamplingQuality,
-                 globalTolerance, followTolerance, channelLock, toleranceBypass, autoLevel, stereoDifference, heatDrive, heatTone, heatBypass, heatExclude, postTrim, numParams };
+                 globalTolerance, followTolerance, channelLock, toleranceBypass, autoLevel, stereoDifference, heatDrive, heatTone, heatBypass, heatExclude, postTrim, analog, analogExclude, numParams };
     static constexpr std::array<const char*, numParams> ids { "mode", "channelId", "vcaGroup", "localTrim", "bypassAll", "lrLink", "tolerance", "phaseInvert", "delta",
         "hpf22", "slew", "crosstalk", "mono", "resamplingQuality", "globalTolerance", "followTolerance",
-        "channelLock", "toleranceBypass", "autoLevel", "stereoDifference", "heatDrive", "heatTone", "heatBypass", "heatExclude", "postTrim" };
+        "channelLock", "toleranceBypass", "autoLevel", "stereoDifference", "heatDrive", "heatTone", "heatBypass", "heatExclude", "postTrim", "analog", "analogExclude" };
     static std::atomic<int> nextChannel;
     static std::atomic<uint64_t> nextInstance;
     const uint64_t instanceToken = nextInstance.fetch_add(1);
@@ -140,6 +143,7 @@ private:
         float gain = 1, lowDelta = 0, highDelta = 0;
         bool identity = false;
         float tick(float x) noexcept;
+        float tickAnalog(float x, float tolerance, const std::array<float, 3>& drift) noexcept;
     };
     struct Lane { HighPass dc, sub, cross; float low = 0, high = 0; };
     void makeSignatures(double) noexcept;
@@ -161,7 +165,7 @@ private:
     bool resamplingWasActive = false;
     bool dspSleeping = false, bypassMetersDormant = false;
     int warmupSamples = 0;
-    std::atomic<int> editorWidth { 180 };
+    std::atomic<int> editorWidth { 300 };
     std::atomic<float> lockedTolerance { 100 };
     std::atomic<bool> idsFull { false };
     std::array<std::atomic<float>, numParams> values {};
@@ -172,12 +176,16 @@ private:
     int idGroup = -1, registeredId = -1;
     std::atomic<int> ownedGroup { -1 };
     uintptr_t masterId() const noexcept { return reinterpret_cast<uintptr_t>(this); }
-    std::array<Signature, 64> signatures;
+    std::array<Signature, 128> signatures;
     std::array<Voice, 2> voices, previousVoices;
     std::array<Lane, 2> lanes;
     using Smooth = juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear>;
     Smooth trimGain, outputGain, wetMix, polarity, monoMix, deltaMix, hpfMix, slewMix, crossMix, signatureMix;
-    Smooth toleranceMix, matchGain, matchMix;
+    Smooth toleranceMix, matchGain, matchMix, analogMix, analogWidth;
+    consoleAnalog::Drift analogDrift;
+    consoleAnalog::Drift::Frame analogFrame {};
+    int analogIdentity = -1;
+    void advanceAnalog() noexcept;
     float hfPole = 0, maxHighStep = 1;
     double preparedSampleRate = 0;
     int activeMode = -1, activeId = -1;
